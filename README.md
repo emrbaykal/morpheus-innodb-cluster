@@ -139,7 +139,7 @@ ansible-playbook -i inventory.ini mysql-innodb.yml --tags cluster --extra-vars @
 ## Notes
 
 - `server_id` is derived from the full node IP, so it stays unique across subnets and ClusterSet sites. A node that already has a `server_id` in `innodb-mysqld.cnf` keeps it on a re-run, because changing it on a cluster member breaks recovery.
-- Ubuntu 25.10 and later use `sudo-rs` as `sudo`, which Ansible's privilege escalation does not get through. Step 3 reports it; switch to the classic sudo on every node with `update-alternatives --config sudo` (choose `sudo.ws`).
+- Ubuntu 25.10 and later use `sudo-rs` as `sudo`, which Ansible's privilege escalation does not get through. When `sudo` fails in step 3 and `/usr/bin/sudo.ws` (the classic sudo) exists, the script uses it for Ansible only (`ansible_become_exe` in the inventory); the system's `sudo` is not changed.
 - The cluster admin user has full privileges from any host (`'%'`). This is deliberate: MySQL Shell must reach the nodes from the other ClusterSet site, which sits in a different subnet.
 
 ## License

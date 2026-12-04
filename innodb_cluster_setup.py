@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "2.4.2"
+VERSION = "2.4.3"
 
 BASE_DIR = Path(__file__).resolve().parent
 PLAYBOOK = BASE_DIR / "playbooks" / "mysql-innodb.yml"
@@ -34,6 +34,7 @@ DEFAULT_MAJOR = "8.4"  # 8.0 reached end of life in April 2026
 PASSWORD_KEYS = ["ssh_password", "become_password", "mysql_root_password",
                  "innodb_admin_password", "router_password"]
 NODE_ROLES = ["Master", "Secondary 1", "Secondary 2"]
+SUDO_WS = "/usr/bin/sudo.ws"  # classic sudo on Ubuntu 25.10 and later, where sudo is sudo-rs
 TOTAL_STEPS = 6
 
 # Ubuntu: Oracle's APT index only lists the newest build of a series, but older
@@ -318,10 +319,12 @@ def get_config():
     return config
 
 
-def write_inventory_and_test(config):
-    step(3, "Inventory, SSH and internet access")
+def write_inventory(config, sudo_ws_nodes=()):
+    """sudo_ws_nodes: nodes where Ansible must use the classic sudo (/usr/bin/sudo.ws)."""
     lines = ["[mysql_nodes]"]
-    lines += [f"{node['ip']} node_hostname={node['hostname']}" for node in config["nodes"]]
+    lines += [f"{node['ip']} node_hostname={node['hostname']}"
+              + (f" ansible_become_exe={SUDO_WS}" if node["ip"] in sudo_ws_nodes else "")
+              for node in config["nodes"]]
     lines += ["", "[mysql_nodes:vars]", f"ansible_user={config['ssh_user']}"]
     if config["ssh_key_file"]:
         lines.append(f"ansible_ssh_private_key_file={config['ssh_key_file']}")
@@ -333,25 +336,38 @@ def write_inventory_and_test(config):
         lines.append(f"ansible_become_pass={config['become_password']}")
     INVENTORY.write_text("\n".join(lines) + "\n")
     os.chmod(INVENTORY, 0o600)
+
+
+def write_inventory_and_test(config):
+    step(3, "Inventory, SSH and internet access")
+    write_inventory(config)
     ok(f"Inventory written: {INVENTORY}")
 
-    unreachable, become_failed = [], False
+    unreachable, sudo_ws_nodes = [], []
     for role, node in zip(NODE_ROLES, config["nodes"]):
-        result = run(f"ansible {node['ip']} -i {INVENTORY} -m ping -e ansible_become=false")
+        ping = f"ansible {node['ip']} -i {INVENTORY} -m ping"
+        result = run(f"{ping} -e ansible_become=false")
         what = "SSH"
         if result.returncode == 0:
-            result = run(f"ansible {node['ip']} -i {INVENTORY} -m ping")
             what = config["become_method"]
+            result = run(ping)
+            # Ubuntu 25.10 and later: sudo is sudo-rs, which Ansible cannot use.
+            # The classic sudo is still installed as sudo.ws - use it for Ansible only.
+            if result.returncode != 0 and what == "sudo" and run(
+                    f"ansible {node['ip']} -i {INVENTORY} -m shell -a 'test -x {SUDO_WS}' "
+                    f"-e ansible_become=false").returncode == 0:
+                result = run(f"{ping} -e ansible_become_exe={SUDO_WS}")
+                if result.returncode == 0:
+                    sudo_ws_nodes.append(node["ip"])
         if result.returncode == 0:
-            ok(f"{role:<12} {node['hostname']} ({node['ip']})")
+            ok(f"{role:<12} {node['hostname']} ({node['ip']})"
+               + (" - using sudo.ws" if node["ip"] in sudo_ws_nodes else ""))
             continue
         print(f"  {RED}✗ {role:<12} {node['hostname']} ({node['ip']}): {what} failed{END}")
         print(f"      {ansible_error(result.stdout)}")
         unreachable.append(node["ip"])
-        become_failed = become_failed or what != "SSH"
-    if become_failed:
-        info("On Ubuntu 25.10 and later sudo is sudo-rs. Switch to the classic sudo on every node: "
-             "update-alternatives --config sudo (choose sudo.ws)")
+    if sudo_ws_nodes:
+        write_inventory(config, sudo_ws_nodes)
     if unreachable:
         fail("Fix SSH / privilege escalation on the nodes above and run the script again.")
 
