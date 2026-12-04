@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "2.4.3"
+VERSION = "2.4.4"
 
 BASE_DIR = Path(__file__).resolve().parent
 PLAYBOOK = BASE_DIR / "playbooks" / "mysql-innodb.yml"

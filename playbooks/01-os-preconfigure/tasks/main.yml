@@ -33,6 +33,12 @@
   loop: "{{ ['firewalld'] if ansible_os_family == 'RedHat' else ['ufw', 'apparmor', 'unattended-upgrades'] }}"
   failed_when: false
 
+# No reboot during the run: unload the profiles now; apparmor=0 in GRUB keeps it off after a reboot.
+- name: Unload the AppArmor profiles now (Ubuntu)
+  shell: command -v aa-teardown >/dev/null && aa-teardown >/dev/null 2>&1 || true
+  changed_when: false
+  when: ansible_os_family == 'Debian'
+
 # ── Locale and time ──
 
 - name: Install the English locale (RHEL)
