@@ -10,6 +10,12 @@
     state: restarted
     enabled: true
 
+- name: Restart chrony
+  service:
+    name: chrony
+    state: restarted
+    enabled: true
+
 - name: Restart timesyncd
   service:
     name: systemd-timesyncd

@@ -72,7 +72,14 @@
           server {{ ntp_fallback }} iburst
       notify: Restart chronyd
 
-- name: Configure systemd-timesyncd (Ubuntu)
+# Ubuntu 24.04 uses systemd-timesyncd; Ubuntu 25.10 and later ship chrony instead.
+- name: Check for systemd-timesyncd (Ubuntu)
+  stat:
+    path: /etc/systemd/timesyncd.conf
+  register: timesyncd_conf
+  when: ansible_os_family == 'Debian'
+
+- name: Configure systemd-timesyncd (Ubuntu 24.04)
   lineinfile:
     path: /etc/systemd/timesyncd.conf
     regexp: "^#?{{ item.key }}="
@@ -80,8 +87,25 @@
   loop:
     - { key: NTP, value: "{{ ntp_primary }}" }
     - { key: FallbackNTP, value: "{{ ntp_fallback }}" }
-  when: ansible_os_family == 'Debian'
+  when: ansible_os_family == 'Debian' and timesyncd_conf.stat.exists
   notify: Restart timesyncd
+
+- name: Configure chrony (Ubuntu 25.10 and later)
+  when: ansible_os_family == 'Debian' and not timesyncd_conf.stat.exists
+  block:
+    - name: Add the NTP servers to chrony
+      copy:
+        dest: /etc/chrony/sources.d/ntp-servers.sources
+        content: |
+          server {{ ntp_primary }} iburst
+          server {{ ntp_fallback }} iburst
+      notify: Restart chrony
+
+    - name: Disable the Ubuntu NTP pools
+      copy:
+        dest: /etc/chrony/sources.d/ubuntu-ntp-pools.sources
+        content: "# Disabled: the NTP servers are in ntp-servers.sources\n"
+      notify: Restart chrony
 
 - name: Enable NTP synchronisation
   command: timedatectl set-ntp true
