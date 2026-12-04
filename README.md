@@ -57,7 +57,7 @@ All MySQL packages are then held (`dnf versionlock` / `apt-mark hold`), so an OS
 **01-os-preconfigure (all nodes)**
 
 - SSH login banner from `files/issue.net`
-- RHEL: SELinux permissive, firewalld stopped. Ubuntu: ufw, AppArmor and unattended-upgrades stopped
+- RHEL: SELinux permissive, firewalld stopped. Ubuntu: ufw and unattended-upgrades stopped, AppArmor stopped, its profiles unloaded and `apparmor=0` set at boot
 - `en_US.UTF-8` locale; NTP through chrony (RHEL, Ubuntu 25.10 and later) or systemd-timesyncd (Ubuntu 24.04)
 - `/etc/security/limits.d/99-mysql.conf`, kernel parameters from `vars/main.yml` in `/etc/sysctl.d/99-01-os-preconfigure.conf`
 - Transparent Huge Pages off now and at boot

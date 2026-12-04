@@ -2,6 +2,13 @@
 - name: Install MySQL packages
   include_tasks: "{{ ansible_os_family | lower }}.yml"
 
+- name: Make the data directory owned by mysql
+  file:
+    path: /var/lib/mysql
+    state: directory
+    owner: mysql
+    group: mysql
+
 - name: Create the systemd drop-in directory
   file:
     path: /etc/systemd/system/{{ mysql_service }}.service.d

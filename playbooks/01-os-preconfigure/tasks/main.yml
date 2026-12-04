@@ -147,6 +147,15 @@
   changed_when: "'changed' in thp_grub.stdout"
   when: ansible_os_family == 'RedHat'
 
+- name: Disable AppArmor at boot (Ubuntu)
+  lineinfile:
+    path: /etc/default/grub
+    regexp: '^(GRUB_CMDLINE_LINUX="(?!.*apparmor=0)[^"]*)"'
+    line: '\1 apparmor=0"'
+    backrefs: true
+  when: ansible_os_family == 'Debian'
+  notify: Update grub
+
 - name: Disable Transparent Huge Pages at boot (Ubuntu)
   lineinfile:
     path: /etc/default/grub

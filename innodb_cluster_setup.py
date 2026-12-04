@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "2.4.1"
+VERSION = "2.4.2"
 
 BASE_DIR = Path(__file__).resolve().parent
 PLAYBOOK = BASE_DIR / "playbooks" / "mysql-innodb.yml"
@@ -506,6 +506,7 @@ def write_report(config, returncode, output, seconds):
 
 
 def main():
+    os.environ["ANSIBLE_DEPRECATION_WARNINGS"] = "False"
     print(f"\n{BOLD}MySQL InnoDB Cluster Setup v{VERSION}{END}")
     try:
         setup_environment()

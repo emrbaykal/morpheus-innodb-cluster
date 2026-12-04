@@ -44,6 +44,10 @@
       environment:
         DEBIAN_FRONTEND: noninteractive
 
+- name: Unload the AppArmor profiles (the MySQL package loads its own)
+  shell: command -v aa-teardown >/dev/null && aa-teardown >/dev/null 2>&1 || true
+  changed_when: false
+
 - name: Hold the MySQL packages
   dpkg_selections:
     name: "{{ item }}"
