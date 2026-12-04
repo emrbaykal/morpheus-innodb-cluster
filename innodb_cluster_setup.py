@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 PLAYBOOK = BASE_DIR / "playbooks" / "mysql-innodb.yml"
@@ -37,20 +37,27 @@ NODE_ROLES = ["Master", "Secondary 1", "Secondary 2"]
 TOTAL_STEPS = 6
 
 # Ubuntu: Oracle's APT index only lists the newest build of a series, but older
-# builds stay in the pool. Read the newest version from the index, then probe the
-# pool for every patch release below it. Prints "server X.Y.Z" / "shell X.Y.Z".
+# builds stay in the pool. Read the newest version from the index (it can have four
+# parts, e.g. 8.4.13.1), then probe the pool for every patch release up to it.
+# MySQL Shell comes from the same component, or from mysql-innovation when the
+# component has none (Ubuntu 26.04: Shell only exists as 26.x; Shell newer than the
+# server is supported). Prints "server X.Y.Z" and "shell <version> <pool file>".
 UBUNTU_VERSIONS_CMD = r"""
 . /etc/os-release
 repo=https://repo.mysql.com/apt/ubuntu
-index=$(curl -fsS $repo/dists/$VERSION_CODENAME/__COMPONENT__/binary-amd64/Packages) || exit 1
-newest() { echo "$index" | awk -v p="$1" '$0 == "Package: " p {f=1} f && /^Version:/ {sub(/-.*/, "", $2); print $2; exit}'; }
-echo "shell $(newest mysql-shell)"
-last=$(newest mysql-community-server); last=${last##*.}
-for patch in $(seq 0 $last); do
+packages() { curl -fsS $repo/dists/$VERSION_CODENAME/$1/binary-amd64/Packages; }
+field() { echo "$index" | awk -v p="$1" -v f="$2" '$0 == "Package: " p {m=1} m && $1 == f":" {print $2; exit}'; }
+index=$(packages __COMPONENT__) || exit 1
+newest=$(field mysql-community-server Version); newest=${newest%%-*}
+echo "server $newest"
+for patch in $(seq 0 $(echo $newest | cut -d. -f3)); do
   v=__MAJOR__.$patch
   curl -fsI -o /dev/null $repo/pool/__COMPONENT__/m/mysql-community/mysql-community-server_$v-1ubuntu${VERSION_ID}_amd64.deb && echo "server $v" &
 done
 wait
+[ -n "$(field mysql-shell Version)" ] || index=$(packages mysql-innovation)
+shell=$(field mysql-shell Version)
+if [ -n "$shell" ]; then echo "shell ${shell%%-*} $(field mysql-shell Filename)"; fi
 """
 
 # repo.mysql.com is needed on every node; on RHEL the node must also reach its own
@@ -149,6 +156,15 @@ def version_key(version):
 def run(command):
     return subprocess.run(command, shell=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, universal_newlines=True)
+
+
+def ansible_error(output):
+    """The "msg" of an Ansible failure, or its last line."""
+    match = re.search(r'"msg": "([^"]*)', output)
+    if match:
+        return match.group(1)
+    lines = output.strip().splitlines()
+    return lines[-1] if lines else ""
 
 
 def run_on_node(ip, command):
@@ -276,7 +292,7 @@ def collect_config(old):
     print()
     config["save_passwords"] = ask_yes("Save the passwords in cluster_config.json?", old.get("save_passwords", True))
 
-    for key in ("mysql_version", "mysql_version_full", "mysql_shell_version"):
+    for key in ("mysql_version", "mysql_version_full", "mysql_shell_version", "mysql_shell_file"):
         if old.get(key):
             config[key] = old[key]
     return config
@@ -319,15 +335,25 @@ def write_inventory_and_test(config):
     os.chmod(INVENTORY, 0o600)
     ok(f"Inventory written: {INVENTORY}")
 
-    unreachable = []
+    unreachable, become_failed = [], False
     for role, node in zip(NODE_ROLES, config["nodes"]):
-        if run(f"ansible {node['ip']} -i {INVENTORY} -m ping").returncode == 0:
+        result = run(f"ansible {node['ip']} -i {INVENTORY} -m ping -e ansible_become=false")
+        what = "SSH"
+        if result.returncode == 0:
+            result = run(f"ansible {node['ip']} -i {INVENTORY} -m ping")
+            what = config["become_method"]
+        if result.returncode == 0:
             ok(f"{role:<12} {node['hostname']} ({node['ip']})")
-        else:
-            print(f"  {RED}✗ {role:<12} {node['hostname']} ({node['ip']}){END}")
-            unreachable.append(node["ip"])
+            continue
+        print(f"  {RED}✗ {role:<12} {node['hostname']} ({node['ip']}): {what} failed{END}")
+        print(f"      {ansible_error(result.stdout)}")
+        unreachable.append(node["ip"])
+        become_failed = become_failed or what != "SSH"
+    if become_failed:
+        info("On Ubuntu 25.10 and later sudo is sudo-rs. Switch to the classic sudo on every node: "
+             "update-alternatives --config sudo (choose sudo.ws)")
     if unreachable:
-        fail("Fix SSH access to the nodes above and run the script again.")
+        fail("Fix SSH / privilege escalation on the nodes above and run the script again.")
 
     info("Checking internet access from the nodes (dnf metadata refresh can take a minute on RHEL) ...")
     problems = []
@@ -350,21 +376,21 @@ def write_inventory_and_test(config):
 
 
 def list_versions(master_ip, major):
-    """Return (server versions oldest first, newest MySQL Shell version or None) for one series."""
+    """Return (server versions oldest first, MySQL Shell version, Shell pool file) for one series."""
     os_ids = " ".join(run_on_node(master_ip, ". /etc/os-release; echo $ID $ID_LIKE") or [])
 
     if "debian" in os_ids or "ubuntu" in os_ids:
         component = "mysql-8.0" if major == "8.0" else "mysql-8.4-lts"
         command = UBUNTU_VERSIONS_CMD.replace("__COMPONENT__", component).replace("__MAJOR__", major)
         lines = [line.split() for line in run_on_node(master_ip, command) or []]
-        servers = [v for kind, v in lines if kind == "server"]
-        shell = next((v for kind, v in lines if kind == "shell"), None)
+        servers = [line[1] for line in lines if line[0] == "server" and len(line) == 2]
+        shell = next((line[1:3] for line in lines if line[0] == "shell" and len(line) == 3), [None, None])
     else:
         servers = [v for v in run_on_node(master_ip, RHEL_VERSIONS_CMD) or []
                    if v.startswith(major + ".")]
-        shell = None  # dnf installs the newest MySQL Shell of the series
+        shell = [None, None]  # dnf installs the newest MySQL Shell of the series
 
-    return sorted(set(servers), key=version_key), shell
+    return sorted(set(servers), key=version_key), shell[0], shell[1]
 
 
 def select_mysql_version(config):
@@ -376,7 +402,7 @@ def select_mysql_version(config):
 
     major = choose("MySQL series", MAJOR_VERSIONS, config.get("mysql_version", DEFAULT_MAJOR))
     info(f"Reading the MySQL {major} versions available to {config['nodes'][0]['ip']} ...")
-    versions, shell = list_versions(config["nodes"][0]["ip"], major)
+    versions, shell, shell_file = list_versions(config["nodes"][0]["ip"], major)
     if not versions:
         fail(f"No MySQL {major} packages found. Check the node's repositories and internet access.")
 
@@ -384,6 +410,7 @@ def select_mysql_version(config):
     config["mysql_version"] = major
     config["mysql_version_full"] = choose(f"MySQL {major} version", newest_first, newest_first[0])
     config["mysql_shell_version"] = shell or ""
+    config["mysql_shell_file"] = shell_file or ""
     save_config(config)
     ok(f"MySQL {config['mysql_version_full']} selected"
        + (f" (MySQL Shell {shell})" if shell else ""))
@@ -401,6 +428,7 @@ def run_playbook(config):
         "mysql_root_password", "innodb_admin_user", "innodb_admin_password", "innodb_cluster_name",
         "router_password", "ntp_primary", "ntp_fallback",
         "mysql_version", "mysql_version_full", "mysql_shell_version")}
+    extra_vars["mysql_shell_file"] = config.get("mysql_shell_file", "")
     extra_vars["router_user"] = config.get("router_user", "routeruser")
     extra_vars["master_ip"] = master["ip"]
     extra_vars["cluster_hosts"] = config["nodes"]

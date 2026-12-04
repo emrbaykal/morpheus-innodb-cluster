@@ -7,7 +7,7 @@ Builds a 3-node MySQL InnoDB Cluster on Ubuntu or RHEL with one interactive Pyth
 | OS | MySQL Server source | MySQL Shell source |
 |----|---------------------|--------------------|
 | RHEL 9 / 10 | Red Hat AppStream (supported by Red Hat) | repo.mysql.com tools repository |
-| Ubuntu 24.04 / 26.04 | repo.mysql.com (APT pool) | repo.mysql.com (APT pool) |
+| Ubuntu 24.04 / 26.04 | repo.mysql.com (APT pool) | repo.mysql.com (APT pool); on 26.04 from `mysql-innovation` (26.x) |
 
 ## Requirements
 
@@ -33,7 +33,7 @@ sudo python3 innodb_cluster_setup.py
 |------|--------------|
 | 1. Environment | Installs Ansible and sshpass when missing |
 | 2. Cluster configuration | Asks for nodes, SSH, MySQL passwords, cluster name, MySQL Router user and NTP; saves `cluster_config.json` |
-| 3. Inventory, SSH and internet access | Writes `playbooks/inventory.ini`, pings every node, then checks that every node reaches `repo.mysql.com` over HTTPS and, on RHEL, its dnf repositories |
+| 3. Inventory, SSH and internet access | Writes `playbooks/inventory.ini`, tests SSH and then `sudo`/`dzdo` on every node (the Ansible error is shown on failure), then checks that every node reaches `repo.mysql.com` over HTTPS and, on RHEL, its dnf repositories |
 | 4. MySQL version | Pick 8.0 or 8.4 (default 8.4; 8.0 is end of life), then pick the exact version from the list the repository offers today |
 | 5. Deployment | Runs `playbooks/mysql-innodb.yml` and logs to `cluster_setup.log` |
 | 6. Report | Writes `cluster_setup_report.txt` |
@@ -46,7 +46,7 @@ Step 2 also asks whether the passwords may be saved in `cluster_config.json`. If
 
 **RHEL.** The list is every `mysql-server` build in AppStream for the chosen series (`dnf repoquery --disable-modular-filtering`). During the install the playbook enables the `mysql:<series>` module stream when the series is a stream (8.4 on RHEL 9), otherwise it resets the module so the plain packages are used. MySQL Shell is the newest build of the same series from Oracle's tools repository, because AppStream does not ship it and Oracle's Shell builds do not follow every AppStream release.
 
-**Ubuntu.** Oracle's APT index only lists the newest build of a series, but older builds stay in the repository pool. The script reads the newest version from the index and checks the pool for every patch release below it. The chosen version and the newest MySQL Shell of the series are downloaded from the pool and installed as local packages.
+**Ubuntu.** Oracle's APT index only lists the newest build of a series, but older builds stay in the repository pool. The script reads the newest version from the index (it can have four parts, e.g. `8.4.13.1`) and checks the pool for every patch release up to it. The chosen version and the newest MySQL Shell of the series are downloaded from the pool and installed as local packages. When the series has no MySQL Shell for the Ubuntu release (26.04 has none in `mysql-8.4-lts`), the newest Shell from `mysql-innovation` is used; MySQL supports a Shell newer than the server.
 
 All MySQL packages are then held (`dnf versionlock` / `apt-mark hold`), so an OS update does not move the version.
 
@@ -139,6 +139,7 @@ ansible-playbook -i inventory.ini mysql-innodb.yml --tags cluster --extra-vars @
 ## Notes
 
 - `server_id` is derived from the full node IP, so it stays unique across subnets and ClusterSet sites. A node that already has a `server_id` in `innodb-mysqld.cnf` keeps it on a re-run, because changing it on a cluster member breaks recovery.
+- Ubuntu 25.10 and later use `sudo-rs` as `sudo`, which Ansible's privilege escalation does not get through. Step 3 reports it; switch to the classic sudo on every node with `update-alternatives --config sudo` (choose `sudo.ws`).
 - The cluster admin user has full privileges from any host (`'%'`). This is deliberate: MySQL Shell must reach the nodes from the other ClusterSet site, which sits in a different subnet.
 
 ## License

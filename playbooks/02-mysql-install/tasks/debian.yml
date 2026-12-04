@@ -35,7 +35,7 @@
 
     - name: Download MySQL Shell {{ mysql_shell_version }}
       get_url:
-        url: "{{ pool }}/mysql-shell/mysql-shell_{{ mysql_shell_version }}{{ suffix }}"
+        url: "{{ ('https://repo.mysql.com/apt/ubuntu/' + mysql_shell_file) if mysql_shell_file | default('') else (pool + '/mysql-shell/mysql-shell_' + mysql_shell_version + suffix) }}"
         dest: "{{ download_dir }}/"
         mode: "0644"
 
